@@ -1,0 +1,95 @@
+# LUPUS – Görüntü İşleme: ArUco ve Mors Okuma
+
+ARC'27 Otonom Görevi (Ay sahası, 30 dk) için iki bağımsız modül.
+
+| Dosya | Görev | Puan |
+|---|---|---|
+| `aruco_reader.py` | Hava kilidine dönüş (Adım 6), lav tüpü A/B/C seçimi (Adım 9), mikro roverin tüpe girişi (Adım 10) | 15 + 15 + 15 |
+| `morse_reader.py` | Zirveden ışık işaretçisini okuma (Adım 5) + bonus kerteriz | 20 + 10 |
+| `test_vision.py` | Kamerasız sentetik testler (`python test_vision.py`) | – |
+| `markers/` | Atölyede basılacak ARC'26 işaretleri (M1 = 297, M2 = 269) | – |
+
+Kurulum: `pip install -r requirements.txt` (OpenCV ≥ 4.7, `opencv-contrib` gerekmez).
+
+---
+
+## 1. Şartnameden çıkanlar
+
+### ArUco
+- **ARC'26 §8.14**: Tüm işaretler **20×20 cm**. M1 hava kilidinin sağ ve sol tarafında, M2 lav tüpü giriş/çıkışının sağ ve sol tarafında.
+- ARC'26 kılavuzundaki görselleri OpenCV ile çözdüm: **sözlük `DICT_ARUCO_ORIGINAL` (5×5)**, **M1 = ID 297**, **M2 = ID 269**. Kod bu değerlerle başlıyor.
+- **ARC'27**: işaretler henüz paylaşılmadı. Lav tüpü sahasında **A, B, C** girişleri ArUco ile etiketli olacak (yeni ID'ler gelecek).
+  → Yayınlanınca: görseli kaydedin, `python aruco_reader.py --image yeni.png --auto-dict` çalıştırın, çıkan sözlük ve ID'leri `--dict` ve `--labels "101:LAVA_A,102:LAVA_B,103:LAVA_C"` ile verin.
+- İşaretler girişin **iki yanında** olduğundan kod, iki işaret görünce **geçidin ortasını** (mesafe + açı) hesaplıyor. Navigasyon doğrudan bu noktayı hedef alabilir.
+
+### Mors
+- Zirve alanından görülen, **yeri açıklanmayan** bir ışık işaretçisi **Uluslararası Mors Kodu** yayınlıyor. Mesaj **rover kameralarıyla** okunup **RSCP** ile gönderiliyor.
+- **İlk karakter = mikro roverin bırakılacağı lav tüpü (A/B/C)**. Bu yüzden ilk harf en kritik çıktı.
+- **Bonus**: işaretçinin zirveden kerterizi (bearing).
+- Şartnamede **hız, ışık rengi, mesajın tekrar edip etmediği ve görev saati (gündüz/gece) belirtilmemiş**. Kod bunların hepsine uyum sağlayacak şekilde yazıldı (aşağıya bakın).
+
+### Mors zamanlaması (ITU)
+| Öğe | Süre | Işık |
+|---|---|---|
+| Nokta (·) | 1 birim | açık |
+| Çizgi (–) | 3 birim | açık |
+| Harf içi boşluk | 1 birim | kapalı |
+| Harfler arası | 3 birim | kapalı |
+| Kelimeler arası | 7 birim | kapalı |
+
+Örnek: `A` = `·–`, `B` = `–···`, `C` = `–·–·`.
+
+---
+
+## 2. Nasıl çalışıyor?
+
+### `aruco_reader.py`
+1. Gri görüntü (karanlık tüp için isteğe bağlı CLAHE kontrast artırma)
+2. OpenCV `ArucoDetector`, uzaktaki küçük işaretler için ayarlanmış parametrelerle
+3. `solvePnP (IPPE_SQUARE)` ile 3B konum: **mesafe, yanal sapma, açı, işaretin dönüklüğü**
+4. ID'den etikete eşleme (AIRLOCK, LAVA_TUBE, LAVA_A…)
+5. Aynı etiketten iki işaret görüldüğünde **geçit merkezi**
+6. Çıktı: her kare için JSON (ROS/RSCP tarafına kolay aktarılır)
+
+```powershell
+python aruco_reader.py --camera 0
+python aruco_reader.py --camera 0 --calib calib.npz --clahe --only-known
+python aruco_reader.py --generate 297 --out m1.png
+```
+
+### `morse_reader.py`
+1. **İşaretçiyi bulma**: İlk ~4 saniyede her pikselin zamansal değişimine bakılır. Yanıp sönen nokta öne çıkar; güneş, sabit lambalar ve parlak kayalar elenir. İşaretçinin yeri bilinmediği için bu adım şart.
+2. **Takip**: Bölgedeki en parlak %10 pikselin ortalaması alınır. Bu, uzaktaki küçük bir işaretçide düz ortalamadan çok daha hassas.
+3. **Eşikleme**: Parlaklık değerleri iki kümeye (açık/kapalı) ayrılır, üstüne histerezis uygulanır.
+4. **Hız tahmini**: Birim süresi otomatik bulunur (1-3-7 oranları + en küçük kareler). 60 ms ile 500 ms arası test edildi.
+5. **Gürültü**: Tek karelik hatalar birleştirilerek temizlenir.
+6. **Tekrar oylaması**: Mesaj döngüyle tekrarlanıyorsa tam tekrarlar karşılaştırılır ve çoğunluk oyu alınır. Kayıt mesajın ortasında başlasa bile sorun olmaz.
+7. **Kerteriz**: `rover yönü (IMU/pusula) + atan((x − cx) / fx)` formülüyle hesaplanır.
+
+```powershell
+python morse_reader.py --camera 0 --gui
+python morse_reader.py --camera 0 --exposure -6 --heading 87.5 --hfov 70
+python morse_reader.py --make-test-video "A LUPUS" --out test.mp4
+python morse_reader.py --video test.mp4
+python morse_reader.py --symbols ".- / .-.. ..- .--. ..- ..."
+```
+
+---
+
+## 3. Atölyede kamerayla test planı
+
+1. **Kamera kalibrasyonu**: Satranç tahtasıyla `camera_matrix` ve `dist_coeffs` çıkarılıp `calib.npz` olarak kaydedilmeli. Kalibrasyon olmadan mesafe hatası %5–15 olur. Kameranın yatay görüş açısını (HFOV) da not edin.
+2. **ArUco**: `markers/` içindeki PNG'leri **siyah kare tam 20 cm** olacak şekilde basın. 1, 3, 5, 8 ve 10 metrede ölçülen mesafeyi metreyle karşılaştırın. Açılı bakış, güneş altı ve karanlık (`--clahe`) koşullarını da deneyin.
+3. **Mors**: Bir LED + Arduino ile işaretçi yapın (örnek: birim 100–300 ms, mesaj tekrarlı). Gerçek zirve mesafesine benzer şekilde **20–40 m** uzaktan, gündüz ve güneşe karşı deneyin.
+   - **Otomatik pozlamayı kapatın** (`--exposure`). Açık kalırsa kamera yanıp sönmeyi bastırır.
+   - FPS, birim başına en az 3 kare verecek kadar yüksek olmalı (100 ms birim → ≥30 FPS). Kod yetersizse uyarı veriyor.
+   - Uzak işaretçi için zoom/dar açılı lens düşünülebilir. Okuma sırasında rover sabit durmalı.
+4. Parlaklık kaydını `--dump kayit.csv` ile saklayın. Sonradan `--csv kayit.csv` ile tekrar çözülebilir (hata ayıklama için çok faydalı).
+
+## 4. Açık sorular (S&C'ye / hakemlere sorulabilir)
+- ARC'27 ArUco sözlüğü ve A/B/C ID'leri (henüz yayınlanmadı)
+- Mors işaretçisinin hızı, rengi, mesajın tekrar edip etmediği, mesajların ayrımı
+- Otonom görev gündüz mü yapılacak? (Işık kontrastını doğrudan etkiler.)
+- RSCP'de Mors mesajı ve kerteriz için mesaj formatı (01.06.2027'de son sürüm)
+
+> Not: Raporlarda **Yapay Zekâ Kullanım Beyanı** zorunlu. Bu kodlar Claude ile hazırlandı, beyanda belirtilmeli.

@@ -1,0 +1,511 @@
+<title>Sensör Görevi Simülasyonu</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: görev panosu — solda kuşbakışı Ay sahası, sağda adım kontrolü; altında rover kamerası ve zaman çizelgesi */
+:root{
+  --bg:#eceef1; --panel:#ffffff; --ink:#1a2028; --muted:#5b6673; --line:#d2d7de;
+  --regolith:#cfd1d4; --regolith-2:#b9bcc2; --crater:#aeb2b8;
+  --accent:#c46d16; --accent-soft:#f5e2cb; --detect:#0e7ca4; --ok:#2c8649; --warn:#b3362c;
+  --sky:#0d1117; --cam-ground:#8d9096; --cam-ground-2:#6f7279;
+  --f-display:"Space Grotesk",system-ui,sans-serif;
+  --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0e1217; --panel:#161b22; --ink:#e2e6eb; --muted:#97a2af; --line:#29313b;
+  --regolith:#3b4048; --regolith-2:#4b515a; --crater:#30353c;
+  --accent:#f0a24a; --accent-soft:#3a2a17; --detect:#41b8e0; --ok:#5cc27d; --warn:#ec6a5f;
+  --sky:#04060a; --cam-ground:#5d6067; --cam-ground-2:#44474d; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0e1217; --panel:#161b22; --ink:#e2e6eb; --muted:#97a2af; --line:#29313b;
+  --regolith:#3b4048; --regolith-2:#4b515a; --crater:#30353c;
+  --accent:#f0a24a; --accent-soft:#3a2a17; --detect:#41b8e0; --ok:#5cc27d; --warn:#ec6a5f;
+  --sky:#04060a; --cam-ground:#5d6067; --cam-ground-2:#44474d; color-scheme:dark}
+
+body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.55;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 48px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
+h1,h2,h3{font-family:var(--f-display);text-wrap:balance;margin:0;line-height:1.15}
+h1{font-size:clamp(1.8rem,4vw,2.6rem)}
+h2{font-size:1.25rem}
+h3{font-size:1.05rem}
+p{margin:0}
+.eyebrow{font-family:var(--f-mono);font-size:.75rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+header{display:flex;flex-direction:column;gap:10px;max-width:70ch}
+header p{color:var(--muted)}
+.mono{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;min-width:0}
+.stage{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:20px;align-items:start}
+@media (max-width:860px){.stage{grid-template-columns:minmax(0,1fr)}}
+.map-card{display:flex;flex-direction:column;gap:12px}
+.map-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+svg{display:block;width:100%;height:auto;max-width:100%}
+.status{font-family:var(--f-mono);font-size:.82rem;color:var(--muted);min-height:1.4em}
+.status b{color:var(--ink);font-weight:500}
+
+.controls{display:flex;flex-wrap:wrap;gap:8px}
+button{font:500 .9rem var(--f-body);color:var(--ink);background:var(--panel);border:1px solid var(--line);
+  border-radius:8px;padding:8px 14px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.on{background:var(--accent-soft);border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+:root[data-theme="dark"] button.primary{color:#1a1206}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) button.primary{color:#1a1206}}
+
+.side{display:flex;flex-direction:column;gap:16px}
+.score{display:flex;align-items:center;gap:12px}
+.meter{flex:1;height:8px;background:var(--line);border-radius:4px;overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s}
+.info{display:flex;flex-direction:column;gap:12px}
+.info-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.pill{font-family:var(--f-mono);font-size:.78rem;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--ink);white-space:nowrap}
+.lbl{font-family:var(--f-mono);font-size:.72rem;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
+.vision{border-left:3px solid var(--detect);padding-left:12px}
+.vision ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px}
+.unknown{font-size:.88rem;color:var(--muted)}
+.unknown b{color:var(--warn);font-weight:600}
+
+.cam{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:20px;align-items:center}
+@media (max-width:860px){.cam{grid-template-columns:minmax(0,1fr)}}
+.cam-screen{border-radius:8px;overflow:hidden;border:1px solid var(--line)}
+.cam-text{display:flex;flex-direction:column;gap:10px}
+.cam-text p{color:var(--muted)}
+
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.fact{display:flex;flex-direction:column;gap:4px}
+.fact strong{font-family:var(--f-display);font-size:1rem}
+.fact span{color:var(--muted);font-size:.9rem}
+
+.tl-scroll{overflow-x:auto}
+.tl{display:flex;min-width:760px;height:34px;border-radius:6px;overflow:hidden;gap:1px;background:var(--line)}
+.tl div{display:flex;align-items:center;justify-content:center;font-family:var(--f-mono);font-size:.68rem;color:var(--ink);overflow:hidden;white-space:nowrap}
+.tl .brief{background:var(--regolith-2)}
+.tl .run{background:var(--accent);color:#fff}
+.tl .brk{background:var(--regolith)}
+.tl .long{background:var(--detect);color:#fff}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:.85rem;color:var(--muted);margin-top:10px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+footer{font-size:.82rem;color:var(--muted)}
+
+/* SVG */
+.field{fill:var(--regolith);stroke:var(--line);stroke-width:2}
+.crater{fill:var(--crater)}
+.zone{fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:5 4}
+.zone.mine{stroke:var(--accent);stroke-width:2.5;fill:var(--accent-soft);fill-opacity:.45}
+.zone.hit{fill-opacity:.85}
+.base{fill:var(--panel);stroke:var(--ink);stroke-width:2}
+.airlock{fill:var(--accent-soft);stroke:var(--ink);stroke-width:1.5}
+.drop{fill:none;stroke:var(--ok);stroke-width:1.5;stroke-dasharray:4 3}
+.park{fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:2 3}
+.t{fill:var(--ink);font-family:var(--f-mono);font-size:10px}
+.t.m{fill:var(--muted)}
+.t.a{fill:var(--accent)}
+.cable{stroke:var(--ink);stroke-width:1.6;fill:none;transition:opacity .35s}
+.logger rect{fill:var(--ink)}
+.logger path{stroke:var(--accent);stroke-width:2.2;fill:none}
+.sensor circle.c{fill:var(--detect)}
+.sensor circle.r{fill:none;stroke:var(--regolith-2);stroke-width:3;stroke-dasharray:2 2}
+.rover rect{fill:var(--panel);stroke:var(--ink);stroke-width:2}
+.rover path{fill:var(--ink)}
+.led{fill:var(--ok);animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:.15}}
+@media (prefers-reduced-motion: reduce){.led{animation:none}.meter i{transition:none}}
+.cam-box{fill:none;stroke:var(--detect);stroke-width:1.6;stroke-dasharray:5 3}
+.cam-box.low{stroke:var(--warn)}
+.cam-tag{fill:var(--detect)}
+.cam-tag.low{fill:var(--warn)}
+.cam-tagt{fill:#fff;font-family:var(--f-mono);font-size:8.5px}
+.hud{fill:#e8edf2;font-family:var(--f-mono);font-size:8px}
+.hud-line{stroke:#e8edf2;stroke-width:1.2;fill:none;opacity:.8}
+.guide{stroke:var(--accent);stroke-width:1.2;stroke-dasharray:3 3;fill:none}
+</style>
+
+<div class="wrap">
+  <header>
+    <span class="eyebrow">ARC’27 · Ay Sahası · İş Birliği Görevi, Adım 1–3</span>
+    <h1>Sensör Görevi</h1>
+    <p>Tek bir rover, kendisine atanan Sensör Bölgesine gider, veri kaydediciyi kablolarından ayırıp üsse taşır, sonra kısmen toprağa gömülü sensörleri toplar. Görev uzaktan kumandayla yapılır. Aşağıdaki sahneyi adım adım oynatıp her adımda görüntü işlemenin ne yapması gerektiğini görebilirsin.</p>
+  </header>
+
+  <section class="stage">
+    <div class="card map-card">
+      <div class="map-head">
+        <h2>Kuşbakışı saha</h2>
+        <span class="mono t-scale" style="font-size:.8rem;color:var(--muted)">Ø ≈ 40 m · 1 kare = 5 m</span>
+      </div>
+      <svg id="map" viewBox="0 0 440 440" role="img" aria-label="Ay sahasının kuşbakışı şeması: üs, hava kilidi, park alanı, üç sensör bölgesi ve rover">
+        <defs>
+          <pattern id="grid" width="50" height="50" patternUnits="userSpaceOnUse">
+            <path d="M50 0H0V50" fill="none" stroke="var(--regolith-2)" stroke-width=".6"/>
+          </pattern>
+          <clipPath id="fieldClip"><circle cx="220" cy="220" r="200"/></clipPath>
+        </defs>
+        <circle class="field" cx="220" cy="220" r="200"/>
+        <rect x="0" y="0" width="440" height="440" fill="url(#grid)" clip-path="url(#fieldClip)"/>
+        <ellipse class="crater" cx="190" cy="215" rx="34" ry="26"/>
+        <ellipse class="crater" cx="85" cy="330" rx="18" ry="14"/>
+        <ellipse class="crater" cx="380" cy="300" rx="14" ry="11"/>
+        <text class="t m" x="170" y="219">krater</text>
+
+        <!-- sensör bölgeleri -->
+        <circle class="zone" cx="100" cy="130" r="40"/>
+        <text class="t m" x="86" y="134">S1</text>
+        <circle class="zone" cx="120" cy="265" r="34"/>
+        <text class="t m" x="108" y="269">S3</text>
+        <circle id="zoneMine" class="zone mine" cx="312" cy="122" r="48"/>
+        <text class="t a" x="276" y="62">S2 · atanan bölge</text>
+
+        <!-- kablolar -->
+        <path id="c0" class="cable" d="M312 120 Q296 104 282 96"/>
+        <path id="c1" class="cable" d="M312 120 Q330 104 344 98"/>
+        <path id="c2" class="cable" d="M312 120 Q326 140 332 152"/>
+
+        <!-- sensörler -->
+        <g id="s0" class="sensor"><circle class="r" r="8"/><circle class="c" r="5"/></g>
+        <g id="s1" class="sensor"><circle class="r" r="8"/><circle class="c" r="5"/></g>
+        <g id="s2" class="sensor"><circle class="r" r="8"/><circle class="c" r="5"/></g>
+
+        <!-- kaydedici -->
+        <g id="logger" class="logger"><rect x="-11" y="-7" width="22" height="14" rx="2"/><path d="M-7 -7 Q0 -15 7 -7"/></g>
+
+        <!-- üs -->
+        <rect class="park" x="272" y="345" width="48" height="34" rx="3"/>
+        <text class="t m" x="280" y="392">park</text>
+        <rect class="drop" x="128" y="350" width="50" height="32" rx="3"/>
+        <text class="t" x="118" y="395" style="fill:var(--ok)">teslim alanı</text>
+        <rect class="base" x="186" y="384" width="68" height="36" rx="4"/>
+        <text class="t" x="207" y="406">ÜS</text>
+        <rect class="airlock" x="208" y="368" width="24" height="16"/>
+        <text class="t m" x="236" y="378">hava kilidi</text>
+
+        <!-- rover -->
+        <g id="rover" class="rover">
+          <rect x="-10" y="-8" width="20" height="17" rx="3"/>
+          <path d="M0 -14 L5 -8 H-5 Z"/>
+          <circle class="led" cx="6" cy="5" r="2.6"/>
+        </g>
+      </svg>
+      <p class="status" id="status" aria-live="polite">Hazır. Bir adım seç ya da tümünü oynat.</p>
+    </div>
+
+    <div class="side">
+      <div class="card" style="display:flex;flex-direction:column;gap:14px">
+        <div class="controls" role="group" aria-label="Adım seçimi">
+          <button id="b1" type="button">1 · Bölgeye git</button>
+          <button id="b2" type="button">2 · Kaydedici</button>
+          <button id="b3" type="button">3 · Sensörler</button>
+        </div>
+        <div class="controls">
+          <button id="bAll" class="primary" type="button">▶ Tümünü oynat</button>
+          <button id="bReset" type="button">Sıfırla</button>
+        </div>
+        <div class="score">
+          <span class="mono" style="font-size:.85rem">Puan <b id="score">0</b> / 11</span>
+          <div class="meter"><i id="meter"></i></div>
+        </div>
+      </div>
+
+      <div class="card info" id="info">
+        <div class="info-top">
+          <h3 id="iTitle">Sensör Bölgesine git</h3>
+          <span class="pill" id="iPts">+3 puan</span>
+        </div>
+        <div><div class="lbl">Ne olur</div><p id="iWhat"></p></div>
+        <div><div class="lbl">Kural</div><p id="iRule"></p></div>
+        <div class="vision"><div class="lbl" style="color:var(--detect)">Görüntü işleme</div><ul id="iVision"></ul></div>
+        <p class="unknown"><b>Belirsiz:</b> <span id="iUnknown"></span></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card cam">
+    <div class="cam-screen">
+      <svg viewBox="0 0 320 200" role="img" aria-label="Rover kamerasından örnek görünüm ve tespit kutuları">
+        <defs>
+          <linearGradient id="gnd" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="var(--cam-ground-2)"/><stop offset="1" stop-color="var(--cam-ground)"/>
+          </linearGradient>
+        </defs>
+        <rect width="320" height="200" fill="var(--sky)"/>
+        <circle cx="268" cy="22" r="4" fill="#3d7fd6"/>
+        <path d="M0 72 Q80 62 160 70 T320 66 V200 H0 Z" fill="url(#gnd)"/>
+
+        <!-- KAM 1: bölgeye yaklaşma -->
+        <g id="cam1">
+          <ellipse cx="110" cy="120" rx="40" ry="9" fill="var(--cam-ground-2)"/>
+          <line x1="196" y1="62" x2="196" y2="82" stroke="#e8edf2" stroke-width="1.5"/>
+          <path d="M196 62 L208 66 L196 70 Z" fill="var(--accent)"/>
+          <rect x="190" y="57" width="24" height="28" class="cam-box"/>
+          <rect x="190" y="47" width="74" height="10" class="cam-tag"/>
+          <text x="193" y="55" class="cam-tagt">S2 işareti 0.81</text>
+          <text x="190" y="96" class="hud">≈ 20 m · 12° sağ</text>
+          <path class="guide" d="M160 200 L196 86"/>
+          <text x="20" y="150" class="hud" style="fill:var(--warn)">⚠ krater kenarı</text>
+          <rect x="70" y="108" width="80" height="24" class="cam-box low"/>
+        </g>
+
+        <!-- KAM 2: kaydedici -->
+        <g id="cam2" hidden>
+          <path d="M210 112 C250 110 270 140 320 150" stroke="#222" stroke-width="3" fill="none" class="camCable"/>
+          <path d="M210 126 C240 135 250 170 290 200" stroke="#222" stroke-width="3" fill="none" class="camCable"/>
+          <path d="M210 140 C230 160 220 185 230 200" stroke="#222" stroke-width="3" fill="none" class="camCable"/>
+          <rect x="110" y="98" width="100" height="56" rx="4" fill="#2b2f36"/>
+          <rect x="110" y="98" width="100" height="8" fill="#3a3f47"/>
+          <path d="M132 98 Q160 70 188 98" stroke="var(--accent)" stroke-width="6" fill="none"/>
+          <rect x="206" y="106" width="9" height="40" fill="#555b63"/>
+          <rect x="104" y="72" width="114" height="86" class="cam-box"/>
+          <rect x="104" y="62" width="82" height="10" class="cam-tag"/>
+          <text x="107" y="70" class="cam-tagt">kaydedici 0.94</text>
+          <rect x="128" y="76" width="64" height="20" class="cam-box"/>
+          <text x="133" y="90" class="hud" style="fill:var(--detect)">taşıma kolu</text>
+          <rect x="202" y="102" width="18" height="48" class="cam-box" id="usbBox"/>
+          <rect x="222" y="92" width="92" height="10" class="cam-tag" id="usbTagBg"/>
+          <text x="225" y="100" class="cam-tagt" id="usbTag">USB-A: 3 kablo takılı</text>
+          <path class="guide" d="M120 200 L152 92 M200 200 L168 92"/>
+          <path class="hud-line" d="M154 88 H166 M160 82 V94"/>
+          <text x="12" y="186" class="hud">tutucu ↔ kol: 14 cm · açı −6°</text>
+        </g>
+
+        <!-- KAM 3: gömülü sensörler -->
+        <g id="cam3" hidden>
+          <g>
+            <rect x="70" y="118" width="26" height="30" rx="3" fill="var(--detect)" opacity=".85"/>
+            <ellipse cx="83" cy="118" rx="13" ry="4" fill="#9fd3e6"/>
+            <ellipse cx="83" cy="146" rx="34" ry="12" fill="var(--cam-ground)"/>
+          </g>
+          <g>
+            <rect x="170" y="100" width="20" height="20" rx="3" fill="var(--detect)" opacity=".85"/>
+            <ellipse cx="180" cy="100" rx="10" ry="3" fill="#9fd3e6"/>
+            <ellipse cx="180" cy="119" rx="26" ry="8" fill="var(--cam-ground)"/>
+          </g>
+          <g>
+            <rect x="252" y="84" width="10" height="6" rx="2" fill="var(--detect)" opacity=".7"/>
+            <ellipse cx="257" cy="90" rx="14" ry="4" fill="var(--cam-ground-2)"/>
+          </g>
+          <rect x="62" y="104" width="44" height="50" class="cam-box"/>
+          <rect x="62" y="94" width="66" height="10" class="cam-tag"/><text x="65" y="102" class="cam-tagt">sensör 0.86</text>
+          <rect x="164" y="92" width="32" height="34" class="cam-box"/>
+          <rect x="164" y="82" width="66" height="10" class="cam-tag"/><text x="167" y="90" class="cam-tagt">sensör 0.71</text>
+          <rect x="244" y="78" width="26" height="18" class="cam-box low"/>
+          <rect x="226" y="98" width="88" height="10" class="cam-tag low"/><text x="229" y="106" class="cam-tagt">sensör? 0.43 düşük</text>
+          <path class="guide" d="M40 200 L80 150 M130 200 L88 150"/>
+          <text x="12" y="186" class="hud" id="camCount">Toplanan: 0 / 3 · görünür: 3</text>
+        </g>
+
+        <!-- HUD -->
+        <path class="hud-line" d="M8 20 V8 H20 M300 8 H312 V20 M8 180 V192 H20 M300 192 H312 V180"/>
+        <circle cx="16" cy="16" r="2.5" fill="#e5484d"/>
+        <text x="22" y="19" class="hud">ÖN KAMERA · örnek görünüm</text>
+        <text x="236" y="19" class="hud" id="camMode">MOD: TELEOP</text>
+      </svg>
+    </div>
+    <div class="cam-text">
+      <span class="eyebrow" style="color:var(--detect)">Rover kamerası</span>
+      <h2 id="camTitle">Bölgeye yaklaşma</h2>
+      <p id="camDesc"></p>
+      <p style="font-size:.85rem">Kesik kutular modelin tespitlerini, turuncu kesik çizgiler sürücüye gösterilen hizalama kılavuzunu, kırmızı kutular düşük güvenli veya tehlikeli alanları gösteriyor. Görüntü örnektir, gerçek nesnelerin görünümü v.1’de verilmemiş.</p>
+    </div>
+  </section>
+
+  <section class="card" style="display:flex;flex-direction:column;gap:16px">
+    <h2>Bilinmesi gereken kurallar</h2>
+    <div class="facts">
+      <div class="fact"><strong>Tek rover</strong><span>Sensör Görevi iş birliği gerektirmez. Diğer adımlar 2 rover ile yapılır.</span></div>
+      <div class="fact"><strong>Atlanamaz</strong><span>Sensör Görevini başaran takım ancak sonra diğer adımları atlayıp geri dönebilir (4.10).</span></div>
+      <div class="fact"><strong>Her molada sıfırlanır</strong><span>Tüm istasyonlar molada eski hâline döner. Her 10 dakikalık turda baştan başlanır.</span></div>
+      <div class="fact"><strong>11 / 100 puan</strong><span>3 + 4 + 4. Puanı düşük ama İş Birliği Görevinin kapısını açıyor.</span></div>
+      <div class="fact"><strong>Sürükleme cezası</strong><span>Kaydediciyi veya sensörleri yerde sürüklemek, kaydedicinin üzerinden geçmek cezalı.</span></div>
+      <div class="fact"><strong>Müdahale serbest</strong><span>İş Birliği Görevinde müdahale sayısı sınırsız ve puan kesintisi yok.</span></div>
+    </div>
+  </section>
+
+  <section class="card" style="display:flex;flex-direction:column;gap:12px">
+    <h2>İş Birliği Görevi zaman çizelgesi</h2>
+    <p style="color:var(--muted);max-width:70ch">30 dk bilgilendirme, sonra 10 dk görev + 5 dk mola döngüleri. 6 döngüden sonra 15 dk uzun mola ve 6 döngü daha. Toplam 3–4 saat. Bir takım birden fazla turda tekrar deneyebilir.</p>
+    <div class="tl-scroll"><div class="tl" id="tl"></div></div>
+    <div class="legend">
+      <span><i style="background:var(--regolith-2)"></i>Bilgilendirme</span>
+      <span><i style="background:var(--accent)"></i>Görev (10 dk)</span>
+      <span><i style="background:var(--regolith)"></i>Mola (5 dk), istasyonlar sıfırlanır</span>
+      <span><i style="background:var(--detect)"></i>Uzun mola (15 dk), batarya ve personel değişimi</span>
+    </div>
+  </section>
+
+  <footer>Kaynak: ARC’27 Kılavuzu v.1, bölüm 4.10, 7.1.4. Saha yerleşimi, bölge sayısı ve sensör sayısı şematiktir; kesin bilgiler kılavuzun sonraki sürümlerinde gelecek.</footer>
+</div>
+
+<script>
+(function(){
+  const $ = id => document.getElementById(id);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const SPEED = 85; // px/s
+  const PARK = {x:296, y:362};
+  const DROP_STOP = {x:153, y:334};
+  const LOGGER_HOME = {x:312, y:120};
+  const SENSOR_HOME = [{x:282,y:96},{x:344,y:98},{x:332,y:152}];
+  const DROP_SPOTS = {logger:{x:142,y:366}, s:[{x:160,y:360},{x:168,y:372},{x:156,y:374}]};
+
+  const rover = $('rover'), logger = $('logger');
+  const sensors = [0,1,2].map(i => $('s'+i));
+  const cables = [0,1,2].map(i => $('c'+i));
+  const st = {x:PARK.x, y:PARK.y, a:0, carry:[], score:0, collected:0, cablesOff:false};
+  let token = 0;
+
+  const STEPS = {
+    1:{title:'Sensör Bölgesine git', pts:3,
+      what:'Rover park alanından çıkar ve kendisine atanan Sensör Bölgesine (burada S2) ulaşır.',
+      rule:'Görev üs yakınından başlar. Bölgeye ulaşmak puan için yeterli.',
+      vision:['Bölge işaretini uzaktan tespit et, yönünü ve mesafesini göster','Bilinen boyutlu işaret veya derinlik kamerasıyla mesafe tahmini','Krater kenarı ve engel uyarısı'],
+      unknown:'Sensör Bölgesinin nasıl işaretlendiği v.1’de yazmıyor.',
+      cam:'Bölgeye yaklaşma', camDesc:'Model uzaktaki bölge işaretini bulur, sürücüye yönü ve yaklaşık mesafeyi gösterir. Yoldaki krater kenarı riskli alan olarak işaretlenir.'},
+    2:{title:'Kaydediciyi taşı', pts:4,
+      what:'Veri kaydedicinin USB Type-A kablolarını sök, kaydediciyi taşıma kolundan tutup üsse teslim et.',
+      rule:'Puan, hiçbir kablo takılı değilken teslimde verilir. Kaydedicinin üzerinden geçmek veya onu sürüklemek ceza.',
+      vision:['Kaydediciyi ve taşıma kolunu bul, kolun konumunu ve açısını çıkar','USB-A konnektörlerini göster ve “kablo kaldı mı?” kontrolü yap','Tutucuyu kola hizalayan kılavuz, kaydedicinin yerden kalktığını doğrulama'],
+      unknown:'Kaydedicinin boyutu, rengi ve kaç kablosu olduğu belirtilmemiş.',
+      cam:'Kaydediciyi tutma', camDesc:'Model kaydediciyi, taşıma kolunu ve USB konnektörlerini ayrı ayrı bulur. Kablolar söküldükçe durum etiketi değişir. Teslimden önce kablo kalmadığını ekranda görmek puanı garantiler.'},
+    3:{title:'Sensörleri topla', pts:4,
+      what:'Bağlantısı sökülen sensörleri bölgeden topla ve üsse getir. Sıra serbest.',
+      rule:'Puan tüm sensörler üsse geldiğinde verilir. Sensörleri yerde sürüklemek ceza.',
+      vision:['Kısmen gömülü nesne tespiti: regolit, sert gölge, toz','Bulunan ve toplanan sensör sayacı, hiçbiri unutulmasın','Gömülü kısmı tahmin edip tutma noktası önerme, tutmayı doğrulama'],
+      unknown:'Sensör sayısı, boyutu ve ne kadar gömülü olduğu bilinmiyor.',
+      cam:'Gömülü sensörleri bulma', camDesc:'İşin en zor kısmı. Yarısı toprağa gömülü, toz kaplı nesnelerde güven skoru düşer. Uzaktaki sensör düşük güvenle işaretleniyor; sürücü yaklaşınca doğrulanır.'}
+  };
+
+  function place(el,x,y){ el.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`); }
+  const OFFS = [{x:0,y:2},{x:-7,y:9},{x:7,y:9},{x:0,y:14}];
+  function draw(){
+    rover.setAttribute('transform', `translate(${st.x.toFixed(1)} ${st.y.toFixed(1)}) rotate(${st.a.toFixed(1)})`);
+    st.carry.forEach((el,i)=>{ const o=OFFS[i%OFFS.length]; place(el, st.x+o.x, st.y+o.y); });
+    $('score').textContent = st.score;
+    $('meter').style.width = (st.score/11*100)+'%';
+    $('camCount').textContent = `Toplanan: ${st.collected} / 3 · görünür: ${3-st.collected}`;
+    const off = st.cablesOff;
+    $('usbTag').textContent = off ? 'Kablo yok ✓' : 'USB-A: 3 kablo takılı';
+    $('usbTagBg').style.fill = off ? 'var(--ok)' : 'var(--warn)';
+    $('usbBox').style.stroke = off ? 'var(--ok)' : 'var(--warn)';
+    document.querySelectorAll('.camCable').forEach(p => p.style.opacity = off ? 0 : 1);
+  }
+  function say(html){ $('status').innerHTML = html; }
+
+  function showStep(n){
+    const s = STEPS[n];
+    $('iTitle').textContent = s.title;
+    $('iPts').textContent = '+'+s.pts+' puan';
+    $('iWhat').textContent = s.what;
+    $('iRule').textContent = s.rule;
+    $('iUnknown').textContent = s.unknown;
+    $('iVision').innerHTML = s.vision.map(v=>'<li>'+v+'</li>').join('');
+    $('camTitle').textContent = s.cam;
+    $('camDesc').textContent = s.camDesc;
+    [1,2,3].forEach(i=>{ $('cam'+i).hidden = i!==n; $('b'+i).classList.toggle('on', i===n); });
+  }
+
+  function sleep(ms,t){ return new Promise(r=>setTimeout(r, reduce? Math.min(ms,120) : ms)).then(()=>t===token); }
+  function moveTo(x,y,t){
+    return new Promise(res=>{
+      if(t!==token) return res(false);
+      const sx=st.x, sy=st.y, d=Math.hypot(x-sx,y-sy);
+      if(d<0.5) return res(true);
+      st.a = Math.atan2(y-sy,x-sx)*180/Math.PI+90;
+      const dur = reduce ? 0 : d/SPEED*1000, t0=performance.now();
+      function f(now){
+        if(t!==token) return res(false);
+        const k = dur ? Math.min(1,(now-t0)/dur) : 1;
+        const e = k<.5 ? 2*k*k : 1-Math.pow(-2*k+2,2)/2;
+        st.x = sx+(x-sx)*e; st.y = sy+(y-sy)*e; draw();
+        k<1 ? requestAnimationFrame(f) : res(true);
+      }
+      requestAnimationFrame(f);
+    });
+  }
+
+  function setup(n){
+    token++;
+    st.carry=[]; st.collected=0; st.cablesOff=false; st.score=0; st.a=0;
+    cables.forEach(c=>c.style.opacity=1);
+    place(logger, LOGGER_HOME.x, LOGGER_HOME.y);
+    sensors.forEach((s,i)=>place(s, SENSOR_HOME[i].x, SENSOR_HOME[i].y));
+    $('zoneMine').classList.remove('hit');
+    st.x=PARK.x; st.y=PARK.y;
+    if(n>=2){ st.x=312; st.y=168; st.score=3; $('zoneMine').classList.add('hit'); }
+    if(n>=3){ st.cablesOff=true; cables.forEach(c=>c.style.opacity=0);
+      place(logger, DROP_SPOTS.logger.x, DROP_SPOTS.logger.y);
+      st.x=DROP_STOP.x; st.y=DROP_STOP.y; st.score=7; }
+    showStep(n); draw();
+    return token;
+  }
+
+  async function run1(t){
+    say('<b>Adım 1</b> · Park alanından Sensör Bölgesi S2’ye gidiliyor…');
+    if(!await moveTo(300,300,t)) return false;
+    if(!await moveTo(312,168,t)) return false;
+    $('zoneMine').classList.add('hit'); st.score=3; draw();
+    say('<b>Adım 1 tamam</b> · Sensör Bölgesine ulaşıldı (+3).');
+    return sleep(600,t);
+  }
+  async function run2(t){
+    showStep(2);
+    say('<b>Adım 2</b> · Kaydediciye yaklaşılıyor…');
+    if(!await moveTo(312,140,t)) return false;
+    for(let i=0;i<3;i++){
+      say(`<b>Adım 2</b> · USB kablosu sökülüyor (${i+1}/3)…`);
+      if(!await sleep(550,t)) return false;
+      cables[i].style.opacity=0;
+    }
+    st.cablesOff=true; draw();
+    say('<b>Adım 2</b> · Kablo kalmadı. Kaydedici taşıma kolundan tutuldu.');
+    if(!await sleep(500,t)) return false;
+    st.carry=[logger]; draw();
+    if(!await moveTo(262,262,t)) return false;
+    if(!await moveTo(DROP_STOP.x,DROP_STOP.y,t)) return false;
+    st.carry=[]; place(logger, DROP_SPOTS.logger.x, DROP_SPOTS.logger.y);
+    st.score=7; draw();
+    say('<b>Adım 2 tamam</b> · Kaydedici kablosuz olarak üsse teslim edildi (+4).');
+    return sleep(600,t);
+  }
+  async function run3(t){
+    showStep(3);
+    say('<b>Adım 3</b> · Sensör Bölgesine dönülüyor…');
+    if(!await moveTo(250,250,t)) return false;
+    const order=[2,1,0];
+    for(const i of order){
+      const s=SENSOR_HOME[i];
+      say(`<b>Adım 3</b> · Gömülü sensör ${st.collected+1}/3 aranıyor…`);
+      if(!await moveTo(s.x, s.y+20, t)) return false;
+      if(!await sleep(450,t)) return false;
+      st.carry.push(sensors[i]); st.collected++; draw();
+    }
+    say('<b>Adım 3</b> · 3/3 sensör alındı, üsse dönülüyor…');
+    if(!await moveTo(262,262,t)) return false;
+    if(!await moveTo(DROP_STOP.x,DROP_STOP.y,t)) return false;
+    st.carry.forEach((el,k)=>{ const p=DROP_SPOTS.s[k]; place(el,p.x,p.y); });
+    st.carry=[]; st.score=11; draw();
+    say('<b>Sensör Görevi tamam</b> · Tüm sensörler üste (+4). Toplam 11 puan.');
+    return true;
+  }
+
+  const RUN = {1:run1, 2:run2, 3:run3};
+  [1,2,3].forEach(n => $('b'+n).addEventListener('click', ()=>{ const t=setup(n); RUN[n](t); }));
+  $('bAll').addEventListener('click', async ()=>{
+    const t=setup(1);
+    if(!await run1(t)) return;
+    if(!await run2(t)) return;
+    await run3(t);
+  });
+  $('bReset').addEventListener('click', ()=>{ setup(1); say('Hazır. Bir adım seç ya da tümünü oynat.'); });
+
+  // zaman çizelgesi
+  const tl=$('tl'); const segs=[['brief',30,'Bilgilendirme 30']];
+  for(let half=0;half<2;half++){
+    for(let i=1;i<=6;i++){ segs.push(['run',10,'G'+(half*6+i)]); if(!(half===1&&i===6)) segs.push(['brk',5,'']); }
+    if(half===0){ segs.pop(); segs.push(['long',15,'Uzun mola 15']); }
+  }
+  segs.forEach(([c,m,l])=>{ const d=document.createElement('div'); d.className=c; d.style.flex=m+' 1 0'; d.textContent=l; d.title=m+' dk'; tl.appendChild(d); });
+
+  setup(1);
+})();
+</script>
