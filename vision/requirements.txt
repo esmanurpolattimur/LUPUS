@@ -1,2 +1,3 @@
 opencv-python>=4.7
 numpy>=1.23
+reportlab>=4.0  # sadece saha_kiti.py (PDF uretimi) icin

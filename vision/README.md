@@ -93,3 +93,16 @@ python morse_reader.py --symbols ".- / .-.. ..- .--. ..- ..."
 - RSCP'de Mors mesajı ve kerteriz için mesaj formatı (01.06.2027'de son sürüm)
 
 > Not: Raporlarda **Yapay Zekâ Kullanım Beyanı** zorunlu. Bu kodlar Claude ile hazırlandı, beyanda belirtilmeli.
+
+---
+
+## 5. Saha test kiti (baskı + kalibrasyon)
+
+| Dosya | Görev |
+|---|---|
+| `saha_kiti.py` | Basılabilir ArUco PDF'leri ve kalibrasyon tahtası üretir: `python saha_kiti.py --out saha_kiti --a3` |
+| `kalibrasyon.py` | Satranç tahtasıyla kamera kalibrasyonu → `calib.npz`: `python kalibrasyon.py --camera 0` |
+
+Üretilen PDF'ler: `isaretler_A3.pdf` (20 cm, en garanti), `isaretler_A4_20cm_kenarliksiz.pdf` (kenarlıksız baskı gerekir), `isaretler_A4_20cm_2sayfa.pdf` (kes-yapıştır), `isaretler_A4_18cm.pdf` (`--size 0.18`), `isaretler_A4_masa.pdf` (`--size 0.10`), `kalibrasyon_tahtasi_A4.pdf` (9×6 iç köşe, 25 mm).
+A/B/C sayfaları **geçici ID** (101/102/103) kullanır; ARC'27 resmi ID'leri gelince `--extra "ID:LAVA_A,..."` ile yeniden üretin.
+Gereksinim: `reportlab` (sadece PDF üretimi için).
