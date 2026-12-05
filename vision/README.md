@@ -7,7 +7,9 @@ ARC'27 Otonom Görevi (Ay sahası, 30 dk) için iki bağımsız modül.
 | `aruco_reader.py` | Hava kilidine dönüş (Adım 6), lav tüpü A/B/C seçimi (Adım 9), mikro roverin tüpe girişi (Adım 10) | 15 + 15 + 15 |
 | `morse_reader.py` | Zirveden ışık işaretçisini okuma (Adım 5) + bonus kerteriz | 20 + 10 |
 | `test_vision.py` | Kamerasız sentetik testler (`python test_vision.py`) | – |
-| `markers/` | Atölyede basılacak ARC'26 işaretleri (M1 = 297, M2 = 269) | – |
+| `markers/` | ARC'26 işaretlerinin PNG'leri (M1 = 297, M2 = 269). Basmak için `saha_kiti.py` PDF'lerini kullanın | – |
+| `saha_kiti.py`, `kalibrasyon.py` | Basılabilir işaret PDF'leri ve kamera kalibrasyonu (bkz. [saha kiti](../docs/saha_kiti/README.md)) | – |
+| `simulasyon/` | Rover kamerası simülasyonu ve ArUco saha testi | – |
 
 Kurulum: `pip install -r requirements.txt` (OpenCV ≥ 4.7, `opencv-contrib` gerekmez).
 
