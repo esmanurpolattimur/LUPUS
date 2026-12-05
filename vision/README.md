@@ -106,3 +106,22 @@ python morse_reader.py --symbols ".- / .-.. ..- .--. ..- ..."
 Üretilen PDF'ler: `isaretler_A3.pdf` (20 cm, en garanti), `isaretler_A4_20cm_kenarliksiz.pdf` (kenarlıksız baskı gerekir), `isaretler_A4_20cm_2sayfa.pdf` (kes-yapıştır), `isaretler_A4_18cm.pdf` (`--size 0.18`), `isaretler_A4_masa.pdf` (`--size 0.10`), `kalibrasyon_tahtasi_A4.pdf` (9×6 iç köşe, 25 mm).
 A/B/C sayfaları **geçici ID** (101/102/103) kullanır; ARC'27 resmi ID'leri gelince `--extra "ID:LAVA_A,..."` ile yeniden üretin.
 Gereksinim: `reportlab` (sadece PDF üretimi için).
+
+---
+
+## 6. Simülasyon ve revizyon (5 Aralık 2026)
+
+`simulasyon/` klasörü: `rover_kamera.py` rover kamerasından temsili görev videosu üretir (ArUco ve Mors gerçek kodla çözülür), `saha_testi.py` ArUco'yu mesafe / açı / karanlık / bulanıklıkta ölçer. Simülasyon gerçeğe göre temizdir; sonuçlar üst sınırdır.
+
+Simülasyon bulgularına göre `aruco_reader.py` güncellendi:
+
+| Değişiklik | Neden | Simülasyon sonucu (önce → sonra) |
+|---|---|---|
+| Yedek denemeler: CLAHE, keskinleştirme, 2x büyütme (2'den az işaret bulunursa) | Karanlık, uzak, bulanık görüntü | Işık %5: 0 → 2 işaret · 17 m: 0 → 1 · 65° yandan: 1 → 2 |
+| Bulunan işaretlerde hassas köşe (apriltag, sadece kırpıntıda) | Mesafe hatası | 3 m: %0,5 → %0,1 · 5 m: %0,9 → %0,3 · 10 m 30°: %4,4 → %3,2 |
+| `sharpness` + `blurry` bayrağı (`--blur-threshold`, varsayılan 40) | Bulanıkta okuma kesiliyor | Navigasyon yavaşlamalı/durmalı. Eşiği kendi kameranızla ayarlayın |
+| Geçit için `lateral_offset_m` (0 = tam karşısı) ve `normal_dist_m` | Yandan yaklaşımda hizalama | 5 m 30°: gerçek −2,50 m, ölçülen −2,47 m |
+| `GateMemory` | 1,5 m'den yakında iki işaret kadraja sığmıyor | Son geçit tahmini 3 sn saklanır, kalan mesafe odometriyle |
+| `--no-robust` | Hız gerekirse | İşaret görünen karede ~7 ms, işaret yoksa ~55 ms (yedek denemeler) |
+
+Sınırlar: 15 m'den sonra güvenilir değil (mesafe hatası %7+), ≥2 piksel bulanıklıkta okunamıyor. Uzaktan GNSS/RSCP ile yaklaşın, son metrelerde ArUco'ya geçin.

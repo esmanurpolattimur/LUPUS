@@ -21,6 +21,14 @@ Ne yapar:
   * Ayni etiketten iki isaret (sag + sol) goruldugunde GECIT ORTASINI hesaplar
     -> navigasyon "gecidin ortasina git" diye kullanabilir
   * Karanlik ortam (lav tupu) icin CLAHE kontrast iyilestirme
+  * Saglam (robust) mod (varsayilan): ilk denemede 2'den az isaret bulunursa sirayla
+    CLAHE, keskinlestirme ve 2x buyutme ile tekrar dener; bulunan isaretlerin koselerini
+    hassas (apriltag) yontemle iyilestirir
+    (karanlik, uzak, yandan bakis ve hafif bulanik goruntuler icin; simulasyonla dogrulandi)
+  * Bulaniklik olcumu: sharpness + blurry bayragi -> navigasyon yavaslasin/dursun
+  * Kameranin isarete/gecide gore konumu: duvara dik mesafe ve yanal sapma
+    (lateral_offset_m = 0 -> gecidin tam karsisi) -> hizalama icin
+  * GateMemory: cok yakinda isaretler kadrajdan cikinca son gecit tahminini saklar
   * --auto-dict: hangi sozlugun kullanildigini bilmiyorsak hepsini dener
 
 Kullanim ornekleri:
@@ -70,6 +78,12 @@ class MarkerDetection:
     bearing_deg: float | None = None # kamera ekseninden saga(+)/sola(-) aci
     yaw_deg: float | None = None     # isaretin kameraya gore donuklugu
     reproj_err_px: float | None = None
+    # Kameranin ISARETE GORE konumu (isaretin kendi x ekseni = goruntude soldan saga):
+    # tek isaretin donuklugunden hesaplanir -> KABA (yanal hata mesafenin ~%5-10'u).
+    # Iki isaret varsa GateEstimate.lateral_offset_m kullanin (cok daha kararli).
+    cam_lateral_m: float | None = None
+    cam_normal_m: float | None = None   # duvara dik uzaklik
+    wall_dir: tuple | None = None       # isaretin x ekseni kamera xz duzleminde (birim vektor)
 
 
 @dataclass
@@ -82,6 +96,8 @@ class GateEstimate:
     distance_m: float
     bearing_deg: float
     width_m: float
+    lateral_offset_m: float | None = None  # kameranin gecit eksenine yanal sapmasi (0 = tam karsisi)
+    normal_dist_m: float | None = None     # kameranin duvara dik uzakligi
 
 
 @dataclass
@@ -89,6 +105,9 @@ class FrameResult:
     timestamp: float
     markers: list = field(default_factory=list)
     gates: list = field(default_factory=list)
+    method: str = "normal"           # isaretleri bulan denemeler (normal/clahe/sharpen/upscale)
+    sharpness: float | None = None   # Laplace varyansi (dusuk = bulanik)
+    blurry: bool = False             # True -> navigasyon yavaslamali / durmali
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
@@ -107,7 +126,9 @@ def get_dictionary(name: str):
     return cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, name))
 
 
-def make_detector_params() -> "cv2.aruco.DetectorParameters":
+def make_detector_params(refine: str = "subpix") -> "cv2.aruco.DetectorParameters":
+    """refine: "subpix" (hizli, kucuk/uzak isaretlerde saglam) veya "apriltag"
+    (daha hassas kose, ama tum karede yavas ve kucuk isaretleri kaciriyor -> sadece kirpintida)."""
     p = cv2.aruco.DetectorParameters()
     # Uzak / kucuk isaretler icin (20 cm isaret ~10 m'de birkac on piksel)
     p.minMarkerPerimeterRate = 0.01
@@ -115,7 +136,8 @@ def make_detector_params() -> "cv2.aruco.DetectorParameters":
     p.adaptiveThreshWinSizeMax = 53
     p.adaptiveThreshWinSizeStep = 10
     # Kose hassasiyeti -> daha iyi mesafe tahmini
-    p.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    p.cornerRefinementMethod = (cv2.aruco.CORNER_REFINE_APRILTAG if refine == "apriltag"
+                                else cv2.aruco.CORNER_REFINE_SUBPIX)
     p.cornerRefinementWinSize = 5
     # Dis ortam / gunes yansimasi icin biraz toleransli bit okuma
     p.errorCorrectionRate = 0.6
@@ -146,10 +168,16 @@ def load_calibration(path: str | None, frame_shape, hfov_deg: float):
 class ArucoReader:
     def __init__(self, dict_name: str = DEFAULT_DICT, marker_size_m: float = MARKER_SIZE_M,
                  labels: dict[int, str] | None = None, camera_matrix=None, dist_coeffs=None,
-                 use_clahe: bool = False, allowed_ids: set[int] | None = None):
+                 use_clahe: bool = False, allowed_ids: set[int] | None = None,
+                 robust: bool = True, blur_threshold: float = 40.0):
         self.dict_name = dict_name
         self.dictionary = get_dictionary(dict_name)
-        self.detector = cv2.aruco.ArucoDetector(self.dictionary, make_detector_params())
+        self.robust = robust
+        self.blur_threshold = blur_threshold
+        self.detector = cv2.aruco.ArucoDetector(self.dictionary, make_detector_params("subpix"))
+        # Hassas kose iyilestirme (apriltag) tum karede ~200 ms suruyor; sadece bulunan
+        # isaretlerin etrafindaki kucuk kirpintilarda calistirilir (birkac ms).
+        self.detector_precise = cv2.aruco.ArucoDetector(self.dictionary, make_detector_params("apriltag"))
         self.marker_size = marker_size_m
         self.labels = labels if labels is not None else dict(DEFAULT_LABELS)
         self.K = camera_matrix
@@ -167,16 +195,74 @@ class ArucoReader:
             gray = self.clahe.apply(gray)
         return gray
 
+    @staticmethod
+    def sharpness(gray) -> float:
+        small = cv2.resize(gray, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+        return float(cv2.Laplacian(small, cv2.CV_64F).var())
+
+    def _passes(self, gray):
+        """(isim, goruntu, olcek, dedektor) denemeleri; robust kapaliysa sadece ilki."""
+        yield "normal", gray, 1.0, self.detector
+        if not self.robust:
+            return
+        clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8)).apply(gray)
+        yield "clahe", clahe, 1.0, self.detector
+        blur = cv2.GaussianBlur(gray, (0, 0), 2)
+        yield "sharpen", cv2.addWeighted(gray, 2.0, blur, -1.0, 0), 1.0, self.detector
+        up = cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        upb = cv2.GaussianBlur(up, (0, 0), 3)
+        yield "upscale", cv2.addWeighted(up, 2.0, upb, -1.0, 0), 2.0, self.detector
+
+    def _refine_precise(self, gray, mid, pts):
+        """Isaretin etrafindaki kirpintida apriltag kose iyilestirmesi; basarisizsa eski koseler."""
+        side = float(np.linalg.norm(pts[0] - pts[1]))
+        if side < 12:          # cok kucuk isaretlerde apriltag kaciriyor -> dokunma
+            return pts
+        pad = int(side * 0.6) + 10
+        x0, y0 = np.maximum(pts.min(0).astype(int) - pad, 0)
+        x1, y1 = pts.max(0).astype(int) + pad
+        crop = gray[y0:y1, x0:x1]
+        c, ids, _ = self.detector_precise.detectMarkers(crop)
+        if ids is None:
+            return pts
+        for cc, i in zip(c, ids.ravel()):
+            q = cc.reshape(4, 2) + np.float32([x0, y0])
+            if int(i) == mid and np.abs(q - pts).max() < max(3.0, side * 0.1):
+                return q
+        return pts
+
     def detect(self, frame) -> FrameResult:
         gray = self.preprocess(frame)
-        corners, ids, _ = self.detector.detectMarkers(gray)
         result = FrameResult(timestamp=time.time())
-        if ids is None:
+        result.sharpness = round(self.sharpness(gray), 1)
+        result.blurry = result.sharpness < self.blur_threshold
+        # Denemelerin birlesimi: once bulunan (daha hassas) koseler korunur, sonraki denemeler
+        # sadece YENI isaretleri ekler. Gecit icin 2 isaret olunca durulur.
+        found: list[tuple[int, np.ndarray]] = []
+        methods = []
+        for name, img, scale, det in self._passes(gray):
+            corners, ids, _ = det.detectMarkers(img)
+            added = False
+            if ids is not None:
+                for c, mid in zip(corners, ids.ravel()):
+                    mid = int(mid)
+                    if self.allowed_ids is not None and mid not in self.allowed_ids:
+                        continue
+                    pts = c.reshape(4, 2) / scale
+                    ctr, side = pts.mean(0), np.linalg.norm(pts[0] - pts[1])
+                    if any(fid == mid and np.linalg.norm(fp.mean(0) - ctr) < 0.5 * side for fid, fp in found):
+                        continue
+                    found.append((mid, pts)); added = True
+            if added:
+                methods.append(name)
+            if len(found) >= 2:
+                break
+        result.method = "+".join(methods) if methods else "yok"
+        if not found:
             return result
-        for c, mid in zip(corners, ids.ravel()):
-            mid = int(mid)
-            if self.allowed_ids is not None and mid not in self.allowed_ids:
-                continue
+        if self.robust:
+            found = [(mid, self._refine_precise(gray, mid, pts)) for mid, pts in found]
+        for mid, c in found:
             pts = c.reshape(4, 2)
             det = MarkerDetection(id=mid, label=self.labels.get(mid, f"ID_{mid}"),
                                   corners=pts.round(1).tolist(),
@@ -202,6 +288,12 @@ class ArucoReader:
         det.yaw_deg = round(math.degrees(math.atan2(n[0], -n[2])), 1)
         proj, _ = cv2.projectPoints(self.obj_pts, rvec, tvec, self.K, self.D)
         det.reproj_err_px = round(float(np.abs(proj.reshape(4, 2) - pts).mean()), 2)
+        # Kameranin isaret koordinatindaki konumu: p = -R^T t (x: duvar boyunca, z: duvardan disari)
+        pc = -R.T @ t
+        ax = R[:, 0]
+        nrm = math.hypot(ax[0], ax[2]) or 1.0
+        det.wall_dir = (round(float(ax[0] / nrm), 4), round(float(ax[2] / nrm), 4))
+        det.cam_lateral_m, det.cam_normal_m = round(float(pc[0]), 3), round(float(pc[2]), 3)
 
     @staticmethod
     def _estimate_gates(markers: list[MarkerDetection]) -> list[GateEstimate]:
@@ -217,12 +309,26 @@ class ArucoReader:
             left, right = ms[0], ms[-1]   # en soldaki ve en sagdaki
             cx = (left.x_m + right.x_m) / 2
             cz = (left.z_m + right.z_m) / 2
+            # Duvar dogrultusu (u, soldan saga): iki isaretin KONUMLARINDAN ve isaretlerin kendi
+            # DONUKLUKLERINDEN gelen iki tahminin ortalamasi (ikisi de tek basina gurultulu).
+            ux, uz = right.x_m - left.x_m, right.z_m - left.z_m
+            un = math.hypot(ux, uz) or 1.0
+            ux, uz = ux / un, uz / un
+            dirs = [m.wall_dir for m in (left, right) if m.wall_dir is not None]
+            if dirs:
+                rx = sum(d[0] for d in dirs) / len(dirs); rz = sum(d[1] for d in dirs) / len(dirs)
+                ux, uz = ux + rx, uz + rz
+                un = math.hypot(ux, uz) or 1.0
+                ux, uz = ux / un, uz / un
+            lat = -(cx * ux + cz * uz)
+            nd = abs(cx * uz - cz * ux)
             gates.append(GateEstimate(
                 label=label, ids=[left.id, right.id],
                 center_x_m=round(cx, 3), center_z_m=round(cz, 3),
                 distance_m=round(math.hypot(cx, cz), 3),
                 bearing_deg=round(math.degrees(math.atan2(cx, cz)), 2),
-                width_m=round(math.hypot(right.x_m - left.x_m, right.z_m - left.z_m), 3)))
+                width_m=round(math.hypot(right.x_m - left.x_m, right.z_m - left.z_m), 3),
+                lateral_offset_m=round(lat, 3), normal_dist_m=round(nd, 3)))
         return gates
 
     def draw(self, frame, result: FrameResult):
@@ -240,10 +346,38 @@ class ArucoReader:
             cv2.putText(out, txt, (int(x), int(max(y, 15))), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
                         (0, 255, 255), 2)
         for i, g in enumerate(result.gates):
+            off = f" yanal={g.lateral_offset_m:+.2f}m" if g.lateral_offset_m is not None else ""
             cv2.putText(out, f"GATE {g.label}: {g.distance_m:.2f}m {g.bearing_deg:+.1f}deg "
-                             f"(w={g.width_m:.2f}m)", (10, 30 + 25 * i),
+                             f"(w={g.width_m:.2f}m){off}", (10, 30 + 25 * i),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 0, 255), 2)
+        info = f"yontem={result.method} keskinlik={result.sharpness}"
+        cv2.putText(out, info, (10, out.shape[0] - 35), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+        if result.blurry:
+            cv2.putText(out, "BULANIK - yavasla/dur", (10, out.shape[0] - 60),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
         return out
+
+
+class GateMemory:
+    """Cok yakinda (≈1,5 m) iki isaret kadraja sigmaz. Son gorulen gecit tahminini saklar;
+    navigasyon kalan mesafeyi odometri ile tamamlar. Yasi max_age_s'yi asan tahmin dondurulmez."""
+
+    def __init__(self, max_age_s: float = 3.0):
+        self.max_age_s = max_age_s
+        self._last: dict[str, tuple[float, GateEstimate]] = {}
+
+    def update(self, result: FrameResult, now: float | None = None):
+        now = result.timestamp if now is None else now
+        for g in result.gates:
+            self._last[g.label] = (now, g)
+
+    def get(self, label: str, now: float | None = None):
+        """(gecit, yas_saniye) ya da None."""
+        if label not in self._last:
+            return None
+        t, g = self._last[label]
+        age = (time.time() if now is None else now) - t
+        return (g, round(age, 3)) if age <= self.max_age_s else None
 
 
 def auto_detect_dictionary(frame) -> list[tuple[str, list[int]]]:
@@ -298,6 +432,10 @@ def main(argv=None):
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     ap.add_argument("--no-gui", action="store_true", help="Pencere acma, sadece JSON bas")
+    ap.add_argument("--no-robust", action="store_true",
+                    help="Yedek denemeleri kapat (daha hizli, ama karanlik/uzak/bulanikta zayif)")
+    ap.add_argument("--blur-threshold", type=float, default=40.0,
+                    help="Bu keskinligin altinda 'blurry' uyarisi (kendi kameranizla ayarlayin)")
     args = ap.parse_args(argv)
 
     if args.generate is not None:
@@ -325,7 +463,8 @@ def main(argv=None):
         if frame is None:
             sys.exit(f"Goruntu okunamadi: {args.image}")
         K, D = load_calibration(args.calib, frame.shape, args.hfov)
-        reader = ArucoReader(args.dict, args.size, labels, K, D, args.clahe, allowed)
+        reader = ArucoReader(args.dict, args.size, labels, K, D, args.clahe, allowed,
+                             not args.no_robust, args.blur_threshold)
         res = reader.detect(frame)
         print(res.to_json())
         if not args.no_gui:
@@ -341,7 +480,8 @@ def main(argv=None):
     if not ok:
         sys.exit("Kamera/video acilamadi.")
     K, D = load_calibration(args.calib, frame.shape, args.hfov)
-    reader = ArucoReader(args.dict, args.size, labels, K, D, args.clahe, allowed)
+    reader = ArucoReader(args.dict, args.size, labels, K, D, args.clahe, allowed,
+                             not args.no_robust, args.blur_threshold)
     if not args.calib:
         print(f"[uyari] Kalibrasyon yok, HFOV={args.hfov} ile yaklasik mesafe hesaplaniyor.",
               file=sys.stderr)

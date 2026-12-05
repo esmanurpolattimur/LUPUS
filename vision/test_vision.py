@@ -133,6 +133,42 @@ def test_aruco_far_marker():
     assert abs(m.z_m - 8.0) < 0.5 and abs(m.bearing_deg - math.degrees(math.atan2(0.5, 8))) < 1
 
 
+def test_aruco_gate_lateral_offset():
+    # Gecit merkezi kameranin 1 m sagında -> kamera gecit eksenine gore -1 m (isaretin x ekseni yonunde)
+    scene, K = render_scene([(297, 0.4), (297, 1.6)], dist=4.0)
+    res = ar.ArucoReader(camera_matrix=K, dist_coeffs=np.zeros(5)).detect(scene)
+    g = res.gates[0]
+    assert abs(g.lateral_offset_m + 1.0) < 0.1, g
+    assert abs(g.normal_dist_m - 4.0) < 0.2, g
+
+
+def test_aruco_robust_dark():
+    scene, K = render_scene([(297, -0.6), (297, 0.6)], dist=4.0)
+    rng = np.random.default_rng(0)
+    dark = np.clip(scene * 0.04 + rng.normal(0, 1.5, scene.shape), 0, 255).astype(np.uint8)
+    res = ar.ArucoReader(camera_matrix=K, dist_coeffs=np.zeros(5)).detect(dark)
+    assert len(res.markers) == 2 and res.gates, res.method
+
+
+def test_aruco_blur_flag():
+    scene, K = render_scene([(297, -0.6), (297, 0.6)], dist=4.0)
+    rng = np.random.default_rng(0)
+    noisy = np.clip(scene + rng.normal(0, 4, scene.shape), 0, 255).astype(np.uint8)
+    r = ar.ArucoReader(camera_matrix=K, dist_coeffs=np.zeros(5))
+    assert not r.detect(noisy).blurry
+    assert r.detect(cv2.GaussianBlur(noisy, (0, 0), 4)).blurry
+
+
+def test_gate_memory():
+    scene, K = render_scene([(297, -0.6), (297, 0.6)], dist=3.0)
+    res = ar.ArucoReader(camera_matrix=K, dist_coeffs=np.zeros(5)).detect(scene)
+    mem = ar.GateMemory(max_age_s=2.0)
+    mem.update(res, now=10.0)
+    g, age = mem.get("AIRLOCK", now=11.0)
+    assert age == 1.0 and abs(g.distance_m - 3.0) < 0.15
+    assert mem.get("AIRLOCK", now=12.5) is None
+
+
 def test_auto_dict():
     img = cv2.aruco.generateImageMarker(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50), 7, 300)
     names = [n for n, ids in ar.auto_detect_dictionary(img) if 7 in ids]
