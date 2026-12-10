@@ -167,7 +167,7 @@ Tam tablolar: [docs/simulasyon_test_sonuclari.md](docs/simulasyon_test_sonuclari
 ```bash
 cd vision/simulasyon
 python saha_testi.py                     # ArUco doğruluk tablosu
-python rover_kamera.py video.mp4         # görev videosu (ffmpeg + Pillow gerekir)
+python rover_kamera.py video.mp4         # görev videosu (pip install pillow imageio-ffmpeg)
 ```
 
 ---

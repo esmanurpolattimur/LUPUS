@@ -2,7 +2,7 @@
 ArUco tespitleri ve Mors cozumu depodaki gercek kodla (aruco_reader / morse_reader) yapilir.
 Saha yerlesimi ve mesafeler temsilidir (sartnamede verilmiyor).
 
-Kullanim:  python rover_kamera.py cikti.mp4      (ffmpeg ve Pillow gerekir)"""
+Kullanim:  python rover_kamera.py cikti.mp4      (Pillow ve ffmpeg gerekir: pip install pillow imageio-ffmpeg)"""
 import math, sys, subprocess
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont
@@ -362,6 +362,17 @@ def interp(keys, t):
 def gps(x, y):
     return LAT0 + y / 111320, LON0 + x / (111320 * math.cos(math.radians(LAT0)))
 
+def ffmpeg_exe():
+    """PATH'teki ffmpeg; yoksa 'pip install imageio-ffmpeg' paketinin getirdigi ffmpeg."""
+    import shutil
+    if shutil.which("ffmpeg"):
+        return "ffmpeg"
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except ImportError:
+        sys.exit("ffmpeg bulunamadi. Kurun:  pip install imageio-ffmpeg")
+
 # ------------------------------------------------------------------ main loop
 def main(out, only=None):
     labels = {297: "HAVA KILIDI", 101: "LAV A", 102: "LAV B", 103: "LAV C"}
@@ -370,7 +381,7 @@ def main(out, only=None):
     bat_reader, bat_voter, bat = BR.BatteryReader(), BR.BatteryVoter(), None
     ff = None
     if out:
-        ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}",
+        ff = subprocess.Popen([ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}",
                                "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "22",
                                "-movflags", "+faststart", out], stdin=subprocess.PIPE)
     log = [("←", "RSCP: görev başladı (otonom)")]
