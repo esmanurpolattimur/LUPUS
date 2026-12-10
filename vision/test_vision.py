@@ -8,7 +8,49 @@ import cv2
 import numpy as np
 
 import aruco_reader as ar
+import battery_reader as br
 import morse_reader as mr
+
+_BAT = None
+
+
+def _bat_reader():
+    global _BAT
+    if _BAT is None:
+        _BAT = br.BatteryReader()          # siniflandirici bir kez egitilir (~2-4 s)
+    return _BAT
+
+
+# ---------------------------------------------------------------- Batarya
+def test_battery_styles():
+    rng = np.random.default_rng(7)
+    r = _bat_reader()
+    cases = [(73, "seg7", "before"), (100, "font", "after"), (5, "lcd", "after"),
+             (48, "seg7", "none"), (19, "font", "before"), (60, "lcd", "before")]
+    for v, st, pc in cases:
+        img = br.place_in_scene(br.make_display(v, st, pc, rng=rng), angle=10, rng=rng)
+        res = r.read(img)
+        assert res.value == v, (v, st, pc, res)
+
+
+def test_battery_dark_and_voting():
+    rng = np.random.default_rng(3)
+    r, voter = _bat_reader(), br.BatteryVoter(need=3)
+    disp = br.make_display(37, "seg7", "before", rng=rng)
+    for k in range(5):
+        img = br.place_in_scene(disp, angle=-15 + 7 * k, dark=0.2, rng=rng)
+        voter.add(r.read(img))
+    assert voter.decided() == 37, voter.values
+
+
+def test_battery_no_display():
+    """Ekran yokken uydurma deger uretmemeli (guvenli bir karar verilmemeli)."""
+    rng = np.random.default_rng(1)
+    r, voter = _bat_reader(), br.BatteryVoter(need=3)
+    for _ in range(4):
+        scene = (rng.normal(80, 25, (540, 960, 3))).clip(0, 255).astype(np.uint8)
+        voter.add(r.read(cv2.GaussianBlur(scene, (7, 7), 0)))
+    assert voter.decided() is None
 
 
 # ---------------------------------------------------------------- Mors

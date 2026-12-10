@@ -11,6 +11,7 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import aruco_reader as AR
 import morse_reader as MR
+import battery_reader as BR
 
 W, H, FPS = 1280, 720, 30
 HFOV = 70.0
@@ -18,9 +19,20 @@ FX = (W / 2) / math.tan(math.radians(HFOV / 2))
 K = np.array([[FX, 0, W / 2], [0, FX, H / 2], [0, 0, 1]], float)
 PITCH = math.radians(6)
 NEAR = 0.15
-FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-FONTB = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-FONTM = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+def _font(*names):
+    """Linux (DejaVu), Windows ve macOS'ta bulunan ilk yazi tipini secer."""
+    dirs = ["/usr/share/fonts/truetype/dejavu", "C:/Windows/Fonts", "/Library/Fonts",
+            "/System/Library/Fonts/Supplemental"]
+    for n in names:
+        for d in dirs:
+            p = os.path.join(d, n)
+            if os.path.exists(p):
+                return p
+    raise FileNotFoundError(f"Yazi tipi bulunamadi: {names}")
+
+FONT = _font("DejaVuSans.ttf", "arial.ttf", "Arial.ttf")
+FONTB = _font("DejaVuSans-Bold.ttf", "arialbd.ttf", "Arial Bold.ttf")
+FONTM = _font("DejaVuSansMono.ttf", "consola.ttf", "Courier New.ttf")
 F = {s: ImageFont.truetype(FONT, s) for s in (14, 16, 18, 22)}
 FB = {s: ImageFont.truetype(FONTB, s) for s in (14, 16, 18, 22, 28, 40)}
 FM = {s: ImageFont.truetype(FONTM, s) for s in (14, 16, 20)}
@@ -355,6 +367,7 @@ def main(out, only=None):
     labels = {297: "HAVA KILIDI", 101: "LAV A", 102: "LAV B", 103: "LAV C"}
     reader = AR.ArucoReader(labels=labels, camera_matrix=K, dist_coeffs=np.zeros(5), allowed_ids=set(labels))
     reader_micro = AR.ArucoReader(labels=labels, camera_matrix=K, dist_coeffs=np.zeros(5), allowed_ids=set(labels), use_clahe=True)
+    bat_reader, bat_voter, bat = BR.BatteryReader(), BR.BatteryVoter(), None
     ff = None
     if out:
         ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}",
@@ -437,14 +450,16 @@ def main(out, only=None):
             if sid == "9" and lt > 5.5:
                 texts.append((W // 2 - 300, 100, "B girişine 2 m – DURDU · mikro rover bırakılıyor", FB[22], (120, 230, 120)))
             if sid == "11":
-                if lt > 3.6:
-                    bq = [q for q in quads if q[1] == "bat"][0][0]
-                    Pb = Cam.proj(cam.to_cam(bq)).astype(int)
-                    x0_, y0_ = Pb.min(0); x1_, y1_ = Pb.max(0)
-                    cv2.rectangle(img, (x0_ - 6, y0_ - 6), (x1_ + 6, y1_ + 6), (80, 255, 120), 2)
-                    texts.append((x0_ - 6, y0_ - 30, "OCR: %73  (temsili – modül henüz yok)", FB[16], (120, 255, 150)))
-                if lt > 5.0:
-                    once("bat", ("→", "RSCP batarya: %73 (mikro → ana rover)"))
+                if fi % 3 == 0:                          # gercek battery_reader.py, her 3 karede bir
+                    bat = bat_reader.read(img)
+                    bat_voter.add(bat)
+                if bat is not None and bat.value is not None:
+                    bx_, by_, bw_, bh_ = bat.bbox
+                    cv2.rectangle(img, (bx_ - 6, by_ - 6), (bx_ + bw_ + 6, by_ + bh_ + 6), (80, 255, 120), 2)
+                    texts.append((bx_ - 6, by_ - 30, f"battery_reader.py: %{bat.value}  (güven {bat.confidence:.2f})",
+                                  FB[16], (120, 255, 150)))
+                if bat_voter.decided() is not None:
+                    once("bat", ("→", f"RSCP batarya: %{bat_voter.decided()} (mikro → ana rover)"))
             # ---- ArUco overlays (real detections)
             if det is not None:
                 for m in det.markers:
@@ -504,8 +519,9 @@ def main(out, only=None):
             pil = Image.new("RGB", (W, H), (14, 17, 22)); dr = ImageDraw.Draw(pil)
             dr.text((80, 120), "Otonom görev tamamlandı (simülasyon)", font=FB[40], fill=(255, 255, 255))
             lines = ["Gerçek kodla yapılanlar: ArUco tespiti + mesafe (aruco_reader.py),",
-                     f"Mors çözümü (morse_reader.py) → \"{morse_res.text if morse_res else '?'}\"",
-                     "Henüz kodu olmayanlar (temsili): RSCP, navigasyon, manyetometre, mikro rover, OCR",
+                     f"Mors çözümü (morse_reader.py) → \"{morse_res.text if morse_res else '?'}\",",
+                     f"batarya okuma (battery_reader.py) → %{bat_voter.decided()}",
+                     "Henüz kodu olmayanlar (temsili): RSCP, navigasyon, manyetometre, mikro rover",
                      "Saha yerleşimi ve mesafeler temsilidir; adımlar ARC'27 Kılavuzu v.1 §7.1.3'ten.",
                      "A/B/C ArUco ID'leri geçicidir (101/102/103)."]
             for i, l in enumerate(lines):

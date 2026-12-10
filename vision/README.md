@@ -1,11 +1,12 @@
-# LUPUS – Görüntü İşleme: ArUco ve Mors Okuma
+# LUPUS – Görüntü İşleme: ArUco, Mors ve Batarya Okuma
 
-ARC'27 Otonom Görevi (Ay sahası, 30 dk) için iki bağımsız modül.
+ARC'27 Otonom Görevi (Ay sahası, 30 dk) için üç bağımsız modül.
 
 | Dosya | Görev | Puan |
 |---|---|---|
 | `aruco_reader.py` | Hava kilidine dönüş (Adım 6), lav tüpü A/B/C seçimi (Adım 9), mikro roverin tüpe girişi (Adım 10) | 15 + 15 + 15 |
 | `morse_reader.py` | Zirveden ışık işaretçisini okuma (Adım 5) + bonus kerteriz | 20 + 10 |
+| `battery_reader.py` | Mikro roverin lav tüpündeki batarya ekranından yüzdeyi okuması (Adım 11) | 20 |
 | `test_vision.py` | Kamerasız sentetik testler (`python test_vision.py`) | – |
 | `markers/` | ARC'26 işaretlerinin PNG'leri (M1 = 297, M2 = 269). Basmak için `saha_kiti.py` PDF'lerini kullanın | – |
 | `saha_kiti.py`, `kalibrasyon.py` | Basılabilir işaret PDF'leri ve kamera kalibrasyonu (bkz. [saha kiti](../docs/saha_kiti/README.md)) | – |
@@ -127,3 +128,41 @@ Simülasyon bulgularına göre `aruco_reader.py` güncellendi:
 | `--no-robust` | Hız gerekirse | İşaret görünen karede ~7 ms, işaret yoksa ~55 ms (yedek denemeler) |
 
 Sınırlar: 15 m'den sonra güvenilir değil (mesafe hatası %7+), ≥2 piksel bulanıklıkta okunamıyor. Uzaktan GNSS/RSCP ile yaklaşın, son metrelerde ArUco'ya geçin.
+
+---
+
+## 7. Batarya yüzdesi okuma (`battery_reader.py`)
+
+**Şartname (ARC'27 §7.1.3.1, Adım 11, 20 puan):** Her lav tüpünde şarj seviyesini **yüzde olarak** gösteren bir batarya ünitesi var. Mikro rover değeri kamerasıyla okuyup ana rovera gönderir, ana rover RSCP ile iletir. Değer iletilince görev biter; yanlış değer göndermemek kritik. **Ekranın tipi, rengi ve `%` işaretinin yeri şartnamede yok.**
+
+**Nasıl çalışıyor:**
+1. Gri görüntü, medyan filtre (gürültü) ve CLAHE (karanlık tüp). Hem "koyu zemin / açık yazı" hem "açık zemin / koyu yazı" denenir.
+2. Eşikleme (yerel adaptif + Otsu) ve bağlantılı bileşenler.
+3. Aynı karakterin parçaları birleştirilir: 7 segmentin ayrı segmentleri, `%` işaretinin 3 parçası. Ekran çerçevesi ve alttaki bar göstergesi rakamlarla birleşmez.
+4. Benzer boyda, aynı hizada, yan yana karakterler satır olur.
+5. Her karakter HOG + k-en-yakın-komşu ile sınıflandırılır. Sınıflandırıcı açılışta **sentetik veriyle** eğitilir (OpenCV Hershey yazı tipleri, bilgisayardaki TTF yazı tipleri, çizilmiş 7 segment rakamlar). Hazır OCR (Tesseract vb.) kullanılmadı: 7 segmenti kötü okuyor ve ayrı kurulum istiyor.
+6. Satır `%?ddd%?` kalıbına uymalı, değer 0–100 olmalı. Seçilen satırın yanında aynı boyda okunamamış bir karakter varsa güven düşürülür (eksik okuma koruması).
+7. `BatteryVoter`: aynı değeri en az 5 karede ve %70 çoğunlukla görmeden karar vermez.
+
+```powershell
+python battery_reader.py --camera 0 --gui
+python battery_reader.py --image ekran.jpg
+python battery_reader.py --camera 0 --roi 400 200 300 150      # ekran bölgesi biliniyorsa daha hızlı ve güvenli
+python battery_reader.py --make-test-image 73 --style seg7 --out test.png
+```
+
+**Sentetik test sonuçları** (300 görüntü: 7 segment / LCD / ekran yazısı, `%` başta / sonda / yok, ±25° açı, %15'e kadar karanlık, bulanıklık):
+
+| Ölçü | Sonuç |
+|---|---|
+| Tek karede doğru okuma | 291 / 300 (%97) |
+| Güveni ≥ 0,35 olan okumalar | 227, bunlardan **1'i yanlış** (17 → "7%": ince "1" kaçtı) |
+| Simülasyondaki ekran ("%73", mikro rover kamerası) | 15 / 15 kare doğru, oylama 73 |
+| Ekran yokken | değer üretmiyor (oylama karar vermiyor) |
+| Hız | eğitim ~2 sn (bir kez), okuma ~1 sn / kare tam görüntüde (960×540); `--roi` ile çok daha hızlı |
+
+**Sınırlar ve yapılacaklar:**
+- Gerçek batarya ünitesi görülmedi. Ekran tipi belli olunca (kılavuz v.2/v.3) o ekrandan fotoğraflarla test edilmeli.
+- Kalan hata tipi: 7 segment "1" gibi ince rakamların kaçması. Mikro rover ekrana farklı açılardan birkaç kare çekip oylamalı.
+- Mikro roverin işlemcisi zayıfsa `--roi` ile sadece ekran bölgesi verilmeli veya kare boyutu küçültülmeli.
+- Yansıma (parlak ekran camı) ve ekran yenileme titremesi simülasyonda yok.
